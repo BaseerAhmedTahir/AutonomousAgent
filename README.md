@@ -4,7 +4,7 @@ An intelligent, self-correcting autonomous agent that helps users achieve career
 
 ## Overview
 
-This hackathon project demonstrates a production-ready autonomous agent system with:
+This project demonstrates a production-ready autonomous agent system with:
 
 - **Self-Correcting Architecture**: Implements Reflexion pattern for learning from failures
 - **Multi-Agent Orchestration**: Hybrid CrewAI + LangGraph for robust task execution
