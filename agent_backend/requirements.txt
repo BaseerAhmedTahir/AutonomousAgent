@@ -1,0 +1,7 @@
+PySimpleGUI==4.60.5
+pyautogui==0.9.54
+pillow==10.1.0
+requests==2.31.0
+supabase==2.3.0
+GitPython==3.1.40
+tweepy==4.14.0
