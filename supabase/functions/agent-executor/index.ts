@@ -34,12 +34,23 @@ Deno.serve(async (req: Request) => {
     const { data: ownedGoal, error: ownershipError } = await supabaseClient.from('agent_goals').select('id').eq('id', goal_id).eq('user_id', user.id).maybeSingle();
     if (ownershipError || !ownedGoal) return new Response(JSON.stringify({ error: 'Goal not found' }), { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
+    // Recover interrupted claims conservatively: never replay an external side effect.
+    // The current executor has no connected adapters and finishes synchronously.
+    if (action === 'start' || action === 'execute_task') {
+      const { error: recoveryError } = await supabaseClient.from('agent_tasks')
+        .update({ status: 'failed', error_log: 'Interrupted execution; review before retrying', updated_at: new Date().toISOString() })
+        .eq('goal_id', goal_id).eq('status', 'in_progress')
+        .lt('updated_at', new Date(Date.now() - 15 * 60_000).toISOString());
+      if (recoveryError) throw recoveryError;
+    }
+
     if (action === 'start') {
       const { data: tasks, error: tasksError } = await supabaseClient
         .from('agent_tasks')
         .select('*')
         .eq('goal_id', goal_id)
         .eq('status', 'pending')
+        .or('scheduled_for.is.null,scheduled_for.lte.' + new Date().toISOString())
         .order('created_at', { ascending: true })
         .limit(1);
       if (tasksError) throw tasksError;
@@ -110,6 +121,7 @@ async function executeTask(supabaseClient: any, task: any) {
     .update({ status: 'in_progress', updated_at: new Date().toISOString() })
     .eq('id', task.id)
     .eq('status', 'pending')
+    .or('scheduled_for.is.null,scheduled_for.lte.' + new Date().toISOString())
     .select('id')
     .maybeSingle();
   if (claimError) throw claimError;
