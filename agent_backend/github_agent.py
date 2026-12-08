@@ -1,3 +1,4 @@
+import sys
 import os
 import requests
 from git import Repo
@@ -216,7 +217,7 @@ Recommended actions:
 
         try:
             result = subprocess.run(
-                ['pytest', '--collect-only'],
+                [sys.executable, '-m', 'pytest'],
                 cwd=repo_path,
                 capture_output=True,
                 text=True,
