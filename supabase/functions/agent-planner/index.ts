@@ -21,10 +21,16 @@ Deno.serve(async (req: Request) => {
   try {
     const supabaseClient = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false, autoRefreshToken: false } }
     );
 
+    const { data: { user }, error: authError } = await supabaseClient.auth.getUser();
+    if (authError || !user) return new Response(JSON.stringify({ error: 'Authentication required' }), { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     const { goal_id }: PlannerRequest = await req.json();
+    if (typeof goal_id !== 'string' || !goal_id) return new Response(JSON.stringify({ error: 'Goal ID required' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    const { data: ownedGoal, error: ownershipError } = await supabaseClient.from('agent_goals').select('id').eq('id', goal_id).eq('user_id', user.id).maybeSingle();
+    if (ownershipError || !ownedGoal) return new Response(JSON.stringify({ error: 'Goal not found' }), { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
     const { data: goal, error: goalError } = await supabaseClient
       .from('agent_goals')
@@ -70,7 +76,7 @@ Deno.serve(async (req: Request) => {
     );
   } catch (error) {
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: 'Request failed' }),
       {
         status: 400,
         headers: {
