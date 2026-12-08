@@ -35,20 +35,19 @@ Deno.serve(async (req: Request) => {
     if (ownershipError || !ownedGoal) return new Response(JSON.stringify({ error: 'Goal not found' }), { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
     if (action === 'start') {
-      const { data: tasks } = await supabaseClient
+      const { data: tasks, error: tasksError } = await supabaseClient
         .from('agent_tasks')
         .select('*')
         .eq('goal_id', goal_id)
         .eq('status', 'pending')
+        .order('created_at', { ascending: true })
         .limit(1);
+      if (tasksError) throw tasksError;
 
-      if (tasks && tasks.length > 0) {
-        const task = tasks[0];
-        await executeTask(supabaseClient, task);
-      }
+      const outcome = tasks?.length ? await executeTask(supabaseClient, tasks[0]) : { status: 'no_pending_task' };
 
       return new Response(
-        JSON.stringify({ success: true, message: 'Agent started' }),
+        JSON.stringify({ success: outcome.status !== 'failed', outcome }),
         {
           headers: {
             ...corsHeaders,
@@ -67,10 +66,10 @@ Deno.serve(async (req: Request) => {
         .single();
 
       if (!task) return new Response(JSON.stringify({ error: 'Task not found' }), { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
-      await executeTask(supabaseClient, task);
+      const outcome = await executeTask(supabaseClient, task);
 
       return new Response(
-        JSON.stringify({ success: true }),
+        JSON.stringify({ success: outcome.status !== 'failed', outcome }),
         {
           headers: {
             ...corsHeaders,
@@ -105,62 +104,34 @@ Deno.serve(async (req: Request) => {
 });
 
 async function executeTask(supabaseClient: any, task: any) {
-  await supabaseClient
+  // Conditional update claims a pending task exactly once, even with concurrent requests.
+  const { data: claimed, error: claimError } = await supabaseClient
+    .from('agent_tasks')
+    .update({ status: 'in_progress', updated_at: new Date().toISOString() })
+    .eq('id', task.id)
+    .eq('status', 'pending')
+    .select('id')
+    .maybeSingle();
+  if (claimError) throw claimError;
+  if (!claimed) return { status: 'not_claimed' };
+
+  // External integrations are not connected to this edge function yet.
+  // Fail explicitly instead of inventing commits, posts or review results.
+  const reason = 'No real execution adapter configured for ' + task.task_type;
+  const { error: finishError } = await supabaseClient
     .from('agent_tasks')
     .update({
-      status: 'in_progress',
+      status: 'failed',
+      output_data: {},
+      error_log: reason,
+      reflection: generateReflection(task.task_type, reason),
+      attempt_count: (task.attempt_count ?? 0) + 1,
       updated_at: new Date().toISOString(),
     })
-    .eq('id', task.id);
-
-  try {
-    let result;
-    switch (task.task_type) {
-      case 'github_analysis':
-        result = await analyzeGitHub(task.input_data);
-        break;
-      case 'github_project':
-        result = await createGitHubProject(task.input_data);
-        break;
-      case 'github_daily_commit':
-        result = await setupDailyCommit(task.input_data);
-        break;
-      case 'social_post':
-        result = await postToSocial(task.input_data);
-        break;
-      case 'code_review':
-        result = await reviewCode(task.input_data);
-        break;
-      default:
-        result = { message: 'Task type not implemented yet' };
-    }
-
-    await supabaseClient
-      .from('agent_tasks')
-      .update({
-        status: 'completed',
-        output_data: result,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', task.id);
-  } catch (error) {
-    const reflection = generateReflection(task.task_type, error.message);
-
-    await supabaseClient
-      .from('agent_tasks')
-      .update({
-        status: 'failed',
-        error_log: error.message,
-        reflection,
-        attempt_count: task.attempt_count + 1,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', task.id);
-
-    if (task.attempt_count < 3) {
-      setTimeout(() => executeTask(supabaseClient, { ...task, attempt_count: task.attempt_count + 1 }), 5000);
-    }
-  }
+    .eq('id', task.id)
+    .eq('status', 'in_progress');
+  if (finishError) throw finishError;
+  return { status: 'failed', reason };
 }
 
 function generateReflection(taskType: string, errorMessage: string): string {
@@ -174,61 +145,3 @@ function generateReflection(taskType: string, errorMessage: string): string {
   return reflections[taskType] || `Task failed: ${errorMessage}. Analyzing failure for retry strategy.`;
 }
 
-async function analyzeGitHub(inputData: any) {
-  return {
-    message: 'GitHub analysis completed',
-    recommendations: [
-      'Add comprehensive README files',
-      'Implement CI/CD pipelines',
-      'Add code documentation',
-      'Increase test coverage',
-    ],
-  };
-}
-
-async function createGitHubProject(inputData: any) {
-  return {
-    message: 'GitHub project created',
-    project_name: 'autonomous-agent-demo',
-    url: 'https://github.com/user/autonomous-agent-demo',
-  };
-}
-
-async function setupDailyCommit(inputData: any) {
-  return {
-    message: 'Daily commit automation configured',
-    schedule: inputData.schedule || 'daily',
-    next_run: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-  };
-}
-
-async function postToSocial(inputData: any) {
-  const platforms = inputData.platforms || [];
-  const results: any = {};
-
-  for (const platform of platforms) {
-    if (platform === 'twitter') {
-      results.twitter = { status: 'success', method: 'api' };
-    } else {
-      results[platform] = {
-        status: 'failed',
-        error: 'API restrictions prevent personal posting',
-        suggestion: 'Use GUI automation fallback',
-      };
-    }
-  }
-
-  return results;
-}
-
-async function reviewCode(inputData: any) {
-  return {
-    message: 'Code review completed',
-    issues_found: 3,
-    improvements: [
-      'Add error handling to API calls',
-      'Refactor duplicate code in utility functions',
-      'Update dependencies to latest versions',
-    ],
-  };
-}
