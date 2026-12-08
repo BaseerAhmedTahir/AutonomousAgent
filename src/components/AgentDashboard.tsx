@@ -87,27 +87,35 @@ export function AgentDashboard() {
 
   const triggerAgentPlanning = async (goalId: string) => {
     const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/agent-planner`;
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) { alert('Please sign in again.'); return; }
     const headers = {
-      'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+      'Authorization': `Bearer ${session.access_token}`,
+      'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
       'Content-Type': 'application/json',
     };
 
     try {
-      await fetch(apiUrl, {
+      const response = await fetch(apiUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify({ goal_id: goalId }),
       });
+      if (!response.ok) throw new Error('Planning request failed');
       loadTasks(goalId);
     } catch (error) {
       console.error('Error triggering agent:', error);
+      alert('Could not plan this goal. Please try again.');
     }
   };
 
   const handleStartAutomation = async (goalId: string) => {
     const apiUrl = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/agent-executor`;
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) { alert('Please sign in again.'); return; }
     const headers = {
-      'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+      'Authorization': `Bearer ${session.access_token}`,
+      'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
       'Content-Type': 'application/json',
     };
 
@@ -119,9 +127,9 @@ export function AgentDashboard() {
       });
 
       if (response.ok) {
-        alert('Agent started! Tasks will be executed automatically.');
+        alert('Agent request completed. Check task status for the result.');
         loadTasks(goalId);
-      }
+      } else { alert('Could not start the agent.'); }
     } catch (error) {
       console.error('Error starting automation:', error);
     }
