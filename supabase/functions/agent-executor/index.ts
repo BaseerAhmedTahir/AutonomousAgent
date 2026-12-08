@@ -23,10 +23,16 @@ Deno.serve(async (req: Request) => {
   try {
     const supabaseClient = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+      Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } }, auth: { persistSession: false, autoRefreshToken: false } }
     );
 
+    const { data: { user }, error: authError } = await supabaseClient.auth.getUser();
+    if (authError || !user) return new Response(JSON.stringify({ error: 'Authentication required' }), { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     const { goal_id, action, task_id }: ExecutorRequest = await req.json();
+    if (typeof goal_id !== 'string' || !goal_id) return new Response(JSON.stringify({ error: 'Goal ID required' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    const { data: ownedGoal, error: ownershipError } = await supabaseClient.from('agent_goals').select('id').eq('id', goal_id).eq('user_id', user.id).maybeSingle();
+    if (ownershipError || !ownedGoal) return new Response(JSON.stringify({ error: 'Goal not found' }), { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
     if (action === 'start') {
       const { data: tasks } = await supabaseClient
@@ -57,11 +63,11 @@ Deno.serve(async (req: Request) => {
         .from('agent_tasks')
         .select('*')
         .eq('id', task_id)
+        .eq('goal_id', goal_id)
         .single();
 
-      if (task) {
-        await executeTask(supabaseClient, task);
-      }
+      if (!task) return new Response(JSON.stringify({ error: 'Task not found' }), { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      await executeTask(supabaseClient, task);
 
       return new Response(
         JSON.stringify({ success: true }),
@@ -86,7 +92,7 @@ Deno.serve(async (req: Request) => {
     );
   } catch (error) {
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: 'Request failed' }),
       {
         status: 500,
         headers: {
